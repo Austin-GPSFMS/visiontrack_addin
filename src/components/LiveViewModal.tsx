@@ -25,72 +25,156 @@ function fmtRemaining(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-/** One <video> wired to an HLS source via hls.js (native on Safari). */
+type PlayerNote = { text: string; tone: "info" | "warn" | "bad" };
+
+/** How long to wait for a first frame before saying the camera isn't sending. */
+const FIRST_FRAME_WAIT_MS = 25_000;
+/** A stream that was just started has no playlist for a few seconds: retry it. */
+const PLAYLIST_RETRIES = 8;
+const PLAYLIST_RETRY_MS = 3_000;
+
+/**
+ * One <video> wired to an HLS source. hls.js is used wherever the browser has
+ * Media Source Extensions (every desktop browser); the browser's built-in HLS
+ * player is only the fallback (iPhone/iPad), because it fails without telling
+ * us why. The player always says what it is waiting for or what went wrong —
+ * a silent black box is useless when a stream doesn't come up.
+ */
 function LivePlayer({ url, label, muted }: { url: string; label: string; muted: boolean }) {
   const ref = useRef<HTMLVideoElement | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<PlayerNote | null>(null);
 
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
     let hls: { destroy: () => void } | null = null;
     let cancelled = false;
-    setErr(null);
+    let retries = 0;
+    let mediaRecoveries = 0;
+    let retryTimer: number | undefined;
+    setNote({ text: "Connecting to the camera…", tone: "info" });
+
+    const onPlaying = () => setNote(null);
+    video.addEventListener("playing", onPlaying);
+    // No frame after a while and nothing more specific to say → say that.
+    const waitTimer = window.setTimeout(() => {
+      setNote((n) =>
+        n && n.tone === "info"
+          ? {
+              text: "No video yet. The camera accepted the request but isn't sending — it may be off, asleep or out of coverage.",
+              tone: "warn",
+            }
+          : n
+      );
+    }, FIRST_FRAME_WAIT_MS);
+
+    const onNativeError = () => {
+      const code = video.error?.code;
+      setNote({
+        text: `The browser couldn't play this stream${code ? ` (media error ${code})` : ""}.`,
+        tone: "bad",
+      });
+    };
 
     (async () => {
+      const { default: Hls } = await import("hls.js");
+      if (cancelled) return;
+
+      if (Hls.isSupported()) {
+        const h = new Hls({
+          lowLatencyMode: true,
+          liveSyncDurationCount: 3,
+          maxBufferLength: 10,
+          enableWorker: true,
+        });
+        hls = h;
+        h.on(
+          Hls.Events.ERROR,
+          (
+            _e: unknown,
+            data: { fatal?: boolean; type?: string; details?: string; response?: { code?: number } }
+          ) => {
+            const code = data?.response?.code;
+            const what =
+              (data?.details ?? data?.type ?? "error") +
+              (code ? ` (HTTP ${code})` : code === 0 ? " (blocked before it reached the video server)" : "");
+            // Host only — the full URL is signed.
+            console.warn(`[VT live] ${label}: ${what}${data?.fatal ? " — fatal" : ""}`);
+            if (!data?.fatal) return;
+            if (data.type === "networkError") {
+              if (code === 401 || code === 403) {
+                setNote({ text: `The video server refused the stream (HTTP ${code}).`, tone: "bad" });
+                return;
+              }
+              if (retries < PLAYLIST_RETRIES) {
+                retries += 1;
+                setNote({ text: "Waiting for the camera to start streaming…", tone: "info" });
+                retryTimer = window.setTimeout(() => {
+                  if (cancelled) return;
+                  h.loadSource(url);
+                  h.startLoad();
+                }, PLAYLIST_RETRY_MS);
+              } else {
+                setNote({ text: `No video arrived: ${what}.`, tone: "bad" });
+              }
+            } else if (data.type === "mediaError") {
+              // One or two of these are normal on a live stream; more means the
+              // browser can't decode what the camera sends (e.g. H.265 video).
+              if (mediaRecoveries < 2) {
+                mediaRecoveries += 1;
+                h.recoverMediaError();
+              } else {
+                setNote({
+                  text: `This browser can't decode the camera's video (${what}). Try the other quality setting.`,
+                  tone: "bad",
+                });
+              }
+            } else {
+              setNote({ text: `Playback error: ${what}.`, tone: "bad" });
+            }
+          }
+        );
+        h.on(Hls.Events.MANIFEST_PARSED, () => {
+          void video.play().catch(() => undefined);
+        });
+        h.loadSource(url);
+        h.attachMedia(video);
+        return;
+      }
+
       if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        // Safari / iOS: native HLS.
+        // iPhone / iPad: no Media Source Extensions, built-in HLS only.
+        video.addEventListener("error", onNativeError);
         video.src = url;
         await video.play().catch(() => undefined);
         return;
       }
-      const { default: Hls } = await import("hls.js");
-      if (cancelled) return;
-      if (!Hls.isSupported()) {
-        setErr("This browser can't play live HLS video.");
-        return;
-      }
-      const h = new Hls({
-        lowLatencyMode: true,
-        liveSyncDurationCount: 3,
-        maxBufferLength: 10,
-        enableWorker: true,
-      });
-      hls = h;
-      h.on(Hls.Events.ERROR, (_e: unknown, data: { fatal?: boolean; type?: string; details?: string }) => {
-        if (!data?.fatal) return;
-        if (data.type === "networkError") {
-          // Camera may still be spinning the stream up — retry a few times.
-          h.startLoad();
-          setErr("Waiting for the camera to start streaming…");
-        } else if (data.type === "mediaError") {
-          h.recoverMediaError();
-        } else {
-          setErr(`Playback error: ${data.details ?? data.type ?? "unknown"}`);
-        }
-      });
-      h.on(Hls.Events.MANIFEST_PARSED, () => {
-        setErr(null);
-        void video.play().catch(() => undefined);
-      });
-      h.loadSource(url);
-      h.attachMedia(video);
+      setNote({ text: "This browser can't play live video.", tone: "bad" });
     })();
 
     return () => {
       cancelled = true;
+      window.clearTimeout(waitTimer);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("error", onNativeError);
       hls?.destroy();
       video.removeAttribute("src");
       video.load();
     };
-  }, [url]);
+  }, [url, label]);
 
+  const noteColor = note?.tone === "bad" ? "#c43232" : note?.tone === "warn" ? "#b06c00" : "#5a6b87";
   return (
     <div className="vt-modal-videocell">
       <video ref={ref} className="vt-modal-video" autoPlay playsInline muted={muted} controls />
       <div className="vt-modal-chanlabel">
         <span className="vt-live-dot" aria-hidden /> {label}
-        {err && <div className="vt-hint" style={{ color: "#b06c00" }}>{err}</div>}
+        {note && (
+          <div className="vt-hint" role="status" style={{ color: noteColor }}>
+            {note.text}
+          </div>
+        )}
       </div>
     </div>
   );
