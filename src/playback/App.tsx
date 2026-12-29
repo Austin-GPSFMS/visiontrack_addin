@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Banner, Button } from "@geotab/zenith";
 import { PlaybackApi, friendlyError } from "./api.ts";
-import type { DayData, FetchLike, PlaybackStart } from "./api.ts";
+import type { CameraFacts, DayData, FetchLike, PlaybackStart } from "./api.ts";
 import {
   defaultMoment, formatClock, formatDay, formatLength, fromTimeInput, ignitionSpans, mergeSpans, positionAt, readDevice, readWindow,
   recordingWithoutIgnition, shiftWindow, spanAt, toTimeInput, viewSpan,
@@ -28,8 +28,28 @@ export interface PlaybackOptions {
 
 /** A stretch this long with footage but no GO ignition is worth pointing out (shorter ones are the camera's shutdown delay). */
 const MISMATCH_MIN_MS = 5 * 60_000;
-const CLIP_LENGTHS = [30, 60, 120, 180];
+const CLIP_LENGTHS = [30, 60, 120, 240, 360, 480, 600];
 const DAY = 86_400_000;
+
+/**
+ * What was last loaded for a vehicle and day, kept for a few minutes outside
+ * the component. The footage list is answered by the camera itself over the
+ * machine's cellular link, so it is asked for once: not again because the
+ * panel was hidden for a moment, re-rendered by MyGeotab, or its tab reopened.
+ * "Refresh" asks again.
+ */
+interface Loaded {
+  day: DayData;
+  ignition: IgnitionEvent[] | null;
+  track: TrackPoint[];
+  name: string;
+  at: number;
+}
+const loadedCache = new Map<string, Loaded>();
+const LOADED_TTL_MS = 10 * 60_000;
+/** Where the user was on a vehicle and day, so coming back does not lose their place. */
+const remembered = new Map<string, { moment: number; zoom: Zoom; anchor: number; selected: number[] }>();
+const keyOf = (deviceId: string, win: Span) => `${deviceId}|${win.from}|${win.to}`;
 
 function CamIcon({ off }: { off?: boolean }) {
   return (
@@ -71,7 +91,7 @@ interface PlayState {
   message: string;
 }
 
-function ClipCard({ api, day, win, initial, channels, onDone }: { api: PlaybackApi; day: DayData; win: Span; initial: number; channels: number[]; onDone?(): void }) {
+function ClipCard({ api, day, camera, win, initial, channels }: { api: PlaybackApi; day: DayData; camera: CameraFacts; win: Span; initial: number; channels: number[] }) {
   const [time, setTime] = useState(() => toTimeInput(initial));
   const [seconds, setSeconds] = useState(30);
   const [busy, setBusy] = useState(false);
@@ -79,14 +99,23 @@ function ClipCard({ api, day, win, initial, channels, onDone }: { api: PlaybackA
   useEffect(() => setTime(toTimeInput(initial)), [initial]);
   const start = fromTimeInput(time, win);
   const lengths = CLIP_LENGTHS.filter((s) => s <= day.clipMaxSeconds);
+  // Longer than one request allows: the proxy sends it as several parts.
+  const parts = seconds > day.singleClipMaxSeconds ? Math.ceil(seconds / day.clipPartSeconds) : 1;
+  const cams = day.channels.filter((c) => channels.includes(c.channel)).map((c) => c.label);
   const send = async () => {
-    if (!day.camera || start == null) return;
+    if (start == null) return;
     setBusy(true);
     setNote(null);
     try {
-      await api.requestClip(day.camera, start, seconds, channels);
-      setNote({ ok: true, text: `Requested ${formatLength(seconds * 1000)} from ${formatClock(start, true)}. It appears under Requests in the VisionTrack Dashboard in a few minutes${day.camera.powered ? "" : ", once the camera is powered again"}.` });
-      onDone?.();
+      const r = await api.requestClip(camera, start, seconds, channels);
+      const later = camera.powered ? "" : " once the camera is powered again";
+      if (r.partCount <= 1) {
+        setNote({ ok: true, text: `Requested ${formatLength(seconds * 1000)} from ${formatClock(start, true)}. It appears under Requests in the VisionTrack Dashboard in a few minutes${later}.` });
+      } else if (r.partsSent < r.partCount) {
+        setNote({ ok: false, text: `Only ${r.partsSent} of ${r.partCount} parts were accepted${r.partError ? ` (${r.partError})` : ""}. The parts that were sent appear under Requests in the VisionTrack Dashboard.` });
+      } else {
+        setNote({ ok: true, text: `Requested ${formatLength(seconds * 1000)} from ${formatClock(start, true)} as ${r.partCount} parts. They arrive one after another under Requests in the VisionTrack Dashboard${later}; open any part there to download the whole clip as one video.` });
+      }
     } catch (e) {
       setNote({ ok: false, text: friendlyError(e) });
     } finally {
@@ -116,11 +145,16 @@ function ClipCard({ api, day, win, initial, channels, onDone }: { api: PlaybackA
         </Button>
       </div>
       {start == null && <p className="vtp-small vtp-warn">That time is not on the day shown.</p>}
+      {parts > 1 && !note && (
+        <p className="vtp-small vtp-warn" role="note">
+          <strong>⚠ This is a lot of data.</strong> {formatLength(seconds * 1000)} is sent as {parts} separate uploads of {formatLength(day.clipPartSeconds * 1000)}, from {cams.length} camera{cams.length === 1 ? "" : "s"}, over the machine's cellular plan. Use Play to find the moment first and ask only for what you need.
+        </p>
+      )}
       {note ? (
         <p className={`vtp-small ${note.ok ? "vtp-ok" : "vtp-warn"}`} role="status">{note.text}</p>
       ) : (
         <p className="vtp-small vtp-muted">
-          {day.channels.filter((c) => channels.includes(c.channel)).map((c) => c.label).join(" and ") || "No camera selected"}. The camera uploads the clip; it appears under Requests in the VisionTrack Dashboard in a few minutes.
+          {cams.join(", ") || "No camera selected"}. The camera uploads the clip; it appears under Requests in the VisionTrack Dashboard in a few minutes{parts > 1 ? ", where the parts download as one video" : ""}.
         </p>
       )}
     </div>
@@ -198,33 +232,63 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
   const [selected, setSelected] = useState<number[]>([]);
   const [zoom, setZoom] = useState<Zoom>("day");
   const [moment, setMoment] = useState(0);
+  /** Centre of the zoomed view. It only moves when asked to, so the timeline holds still while a moment is picked on it. */
+  const [anchor, setAnchor] = useState(0);
   const [clipOpen, setClipOpen] = useState(false);
   const [play, setPlay] = useState<PlayState | null>(null);
   const loadSeq = useRef(0);
+  // Once the panel has been on screen it stays "armed": a brief hide must not start a new load.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (visible) setArmed(true);
+  }, [visible]);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const [fullNote, setFullNote] = useState("");
 
   useEffect(() => {
-    if (!visible || !deviceId) return;
+    if (!armed || !deviceId) return;
     const seq = ++loadSeq.current;
+    const key = keyOf(deviceId, win);
+    const apply = (L: Loaded) => {
+      setDay(L.day);
+      setIgnition(L.ignition);
+      setTrack(L.track);
+      setName(L.name);
+      const mem = remembered.get(key);
+      const withFootage = [...new Set(L.day.footage.map((f) => f.channel))].sort((a, b) => a - b);
+      const pick = mem?.selected ?? (withFootage.length ? withFootage : L.day.channels.map((c) => c.channel)).slice(0, 2);
+      setSelected(pick);
+      const jump = clicked && clicked.deviceId === deviceId && clicked.at >= win.from && clicked.at < win.to ? clicked.at : 0;
+      const m = jump || mem?.moment || defaultMoment(win, L.day.footage.filter((f) => pick.includes(f.channel)), Date.now());
+      setMoment(m);
+      setZoom(mem?.zoom ?? "day");
+      setAnchor(jump || mem?.anchor || m);
+      setError("");
+      setLoading(false);
+    };
+    const hit = loadedCache.get(key);
+    if (hit && Date.now() - hit.at < LOADED_TTL_MS) {
+      apply(hit);
+      return;
+    }
     setLoading(true);
     setError("");
     setDay(null);
     setIgnition(null);
     setTrack([]);
     setClipOpen(false);
-    void api.deviceName(deviceId).then((n) => seq === loadSeq.current && setName(n));
-    // MyGeotab data must not wait for the camera, nor fail with it.
-    void api.ignition(deviceId, win).then((ev) => seq === loadSeq.current && setIgnition(ev), () => seq === loadSeq.current && setIgnition(null));
-    void api.track(deviceId, win).then((t) => seq === loadSeq.current && setTrack(t), () => undefined);
-    api.day(deviceId, win).then(
-      (d) => {
-        if (seq !== loadSeq.current) return;
-        setDay(d);
-        const withFootage = [...new Set(d.footage.map((f) => f.channel))].sort((a, b) => a - b);
-        const pick = (withFootage.length ? withFootage : d.channels.map((c) => c.channel)).slice(0, 2);
-        setSelected(pick);
-        const jump = clicked && clicked.at >= win.from && clicked.at < win.to ? clicked.at : 0;
-        setMoment(jump || defaultMoment(win, d.footage.filter((f) => pick.includes(f.channel)), Date.now()));
-        setLoading(false);
+    Promise.all([
+      api.day(deviceId, win),
+      // MyGeotab data must not fail the panel when it cannot be read.
+      api.ignition(deviceId, win).catch(() => null),
+      api.track(deviceId, win).catch(() => [] as TrackPoint[]),
+      api.deviceName(deviceId),
+    ]).then(
+      ([d, ign, tr, nm]) => {
+        const L: Loaded = { day: d, ignition: ign, track: tr, name: nm, at: Date.now() };
+        // Cached even if the user has moved on, so coming back does not ask the camera again.
+        loadedCache.set(key, L);
+        if (seq === loadSeq.current) apply(L);
       },
       (e) => {
         if (seq !== loadSeq.current) return;
@@ -234,13 +298,21 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
     );
     // `clicked` is read, not watched: a click on another trip of the same unit only moves the playhead (below).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, visible, deviceId, win.from, win.to, reload]);
+  }, [api, armed, deviceId, win.from, win.to, reload]);
+
+  // Remember where the user is on this vehicle and day.
+  useEffect(() => {
+    if (day && deviceId && moment) remembered.set(keyOf(deviceId, win), { moment, zoom, anchor, selected });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day, deviceId, win.from, win.to, moment, zoom, anchor, selected]);
 
   // A trip clicked on the map: move the playhead there (or to that trip's day).
   useEffect(() => {
     if (!clicked?.at || clicked.deviceId !== deviceId) return;
-    if (clicked.at >= win.from && clicked.at < win.to) setMoment(clicked.at);
-    else setDayShift((s) => s + Math.floor((clicked.at - win.from) / DAY));
+    if (clicked.at >= win.from && clicked.at < win.to) {
+      setMoment(clicked.at);
+      setAnchor(clicked.at);
+    } else setDayShift((s) => s + Math.floor((clicked.at - win.from) / DAY));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clicked]);
 
@@ -334,7 +406,33 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
   const footageOf = useCallback((ch: number) => mergeSpans((day?.footage ?? []).filter((f) => f.channel === ch)), [day]);
   const selectedFootage = useMemo(() => mergeSpans((day?.footage ?? []).filter((f) => selected.includes(f.channel))), [day, selected]);
   const gaps = useMemo(() => recordingWithoutIgnition(selectedFootage, ignSpans, MISMATCH_MIN_MS), [selectedFootage, ignSpans]);
-  const view = useMemo(() => viewSpan(win, zoom, moment || win.from), [win, zoom, moment]);
+  const view = useMemo(() => viewSpan(win, zoom, anchor || moment || win.from), [win, zoom, anchor, moment]);
+  /** Go to a moment that was typed, nudged or linked to: the zoomed view follows only if it would leave the picture. */
+  const moveTo = (t: number) => {
+    const c = Math.max(win.from, Math.min(win.to - 1000, t));
+    setMoment(c);
+    if (c < view.from || c >= view.to) setAnchor(c);
+  };
+  const changeZoom = (z: Zoom) => {
+    setZoom(z);
+    setAnchor(moment);
+  };
+  const pan = (dir: number) => {
+    const w = view.to - view.from;
+    setAnchor(Math.max(win.from + w / 2, Math.min(win.to - w / 2, (view.from + view.to) / 2 + dir * w * 0.6)));
+  };
+  const maxCams = Math.max(1, day?.playMaxChannels ?? 2);
+  const toggleFull = async () => {
+    const el = stage.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await el.requestFullscreen();
+      setFullNote("");
+    } catch {
+      setFullNote("MyGeotab did not allow this panel to go full screen.");
+    }
+  };
   const rows: TimelineRow[] = [
     { key: "ign", label: "GO ignition", kind: "ignition", spans: ignSpans, unknown: ignition === null ? "Ignition data could not be read" : ignition.length === 0 ? "The GO reported no ignition changes on this day" : undefined },
     ...channels.filter((c) => selected.includes(c.channel)).map((c): TimelineRow => ({ key: `ch${c.channel}`, label: c.label, kind: "footage", spans: footageOf(c.channel) })),
@@ -408,7 +506,7 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
       <Button type="tertiary" onClick={() => setDayShift((s) => s - 1)} ariaLabel="Previous day">◀</Button>
       <span>{formatDay(win.from)}</span>
       <Button type="tertiary" disabled={win.to > now} onClick={() => setDayShift((s) => s + 1)} ariaLabel="Next day">▶</Button>
-      <Button type="tertiary" disabled={loading} onClick={() => setReload((n) => n + 1)}>Refresh</Button>
+      <Button type="tertiary" disabled={loading} onClick={() => { loadedCache.delete(keyOf(deviceId, win)); setReload((n) => n + 1); }}>Refresh</Button>
     </div>
   );
 
@@ -450,10 +548,11 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
     return (
       <div className="vtp-panel">
         {header(`${name || cam.name} · ${formatDay(win.from)} · recorded footage`)}
+        <div className="vtp-stage" ref={stage}>
         {p.phase === "error" ? (
           <Banner type="warning" header="The footage did not start" multiline>{p.message}</Banner>
         ) : (
-          <div className="vtp-tiles">
+          <div className={`vtp-tiles${p.start && p.start.channels.length > 2 ? " vtp-tiles--grid" : ""}`}>
             {p.phase === "playing" && p.start ? (
               p.start.channels.map((c) => (
                 <PlaybackPlayer key={c.channel} url={c.url} label={c.label} clock={formatClock(at, true)} onVideo={(el) => (el ? videos.current.set(c.channel, el) : videos.current.delete(c.channel))} />
@@ -474,7 +573,8 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
               <Button type="secondary" onClick={() => seekBy(-10)}>−10 s</Button>
               <Button type="secondary" onClick={() => seekBy(10)}>+10 s</Button>
               <strong className="vtp-clock">{formatClock(at, true)}</strong>
-              <Button type="secondary" onClick={() => backToTimeline(at)}>Stop</Button>
+              <Button type="secondary" onClick={() => void toggleFull()}>⛶ Full screen</Button>
+              <Button type="secondary" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); backToTimeline(at); }}>Stop</Button>
             </>
           ) : p.phase === "starting" ? (
             <>
@@ -495,11 +595,13 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
             </>
           )}
         </div>
+        </div>
+        {fullNote && <p className="vtp-small vtp-warn" role="status">{fullNote}</p>}
         <Timeline view={win} rows={miniRows} gaps={[]} moment={at} compact />
         <p className="vtp-small vtp-muted">
-          Each play is {formatLength(p.seconds * 1000)} of footage, sent from the camera over the machine's cellular plan, and it stops by itself.
+          Each play is {formatLength(p.seconds * 1000)} of footage{selected.length > 1 ? ` from each of ${selected.length} cameras` : ""}, sent over the machine's cellular plan, and it stops by itself.
         </p>
-        <ClipCard api={api} day={day} win={win} initial={p.from} channels={selected} />
+        <ClipCard api={api} day={day} camera={cam} win={win} initial={p.from} channels={selected} />
       </div>
     );
   }
@@ -528,7 +630,7 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
                 type="button"
                 className={`vtp-toggle${on ? " vtp-toggle--on" : ""}`}
                 aria-pressed={on}
-                onClick={() => setSelected((prev) => (on ? prev.filter((x) => x !== c.channel) : [...prev, c.channel].slice(-2).sort((a, b) => a - b)))}
+                onClick={() => setSelected((prev) => (on ? prev.filter((x) => x !== c.channel) : [...prev, c.channel].slice(-maxCams).sort((a, b) => a - b)))}
               >
                 {on ? "✓ " : ""}
                 {c.label}
@@ -542,13 +644,22 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
           <h4>Footage on the camera</h4>
           <div className="vtp-zoom" role="group" aria-label="Zoom">
             {(["day", "hour", "10min"] as Zoom[]).map((z) => (
-              <button key={z} type="button" className={zoom === z ? "vtp-zoom--on" : ""} aria-pressed={zoom === z} onClick={() => setZoom(z)}>
+              <button key={z} type="button" className={zoom === z ? "vtp-zoom--on" : ""} aria-pressed={zoom === z} onClick={() => changeZoom(z)}>
                 {z === "day" ? "Day" : z === "hour" ? "Hour" : "10 min"}
               </button>
             ))}
           </div>
         </div>
         <Timeline view={view} rows={rows} gaps={gaps} moment={moment} onPick={setMoment} />
+        {zoom !== "day" && (
+          <div className="vtp-pan">
+            <button type="button" disabled={view.from <= win.from} onClick={() => pan(-1)}>◀ Earlier</button>
+            <span className="vtp-muted">
+              {formatClock(view.from)} to {formatClock(view.to)}
+            </span>
+            <button type="button" disabled={view.to >= win.to} onClick={() => pan(1)}>Later ▶</button>
+          </div>
+        )}
         <div className="vtp-legend">
           <span><i className="vtp-key vtp-key--footage" /> Footage</span>
           <span><i className="vtp-key vtp-key--none" /> No footage</span>
@@ -556,7 +667,7 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
         </div>
         {empty && <p className="vtp-small vtp-warn">{why}</p>}
         {gaps.slice(0, 2).map((g) => (
-          <button key={g.from} type="button" className="vtp-gapnote" onClick={() => setMoment(g.from + 1000)}>
+          <button key={g.from} type="button" className="vtp-gapnote" onClick={() => moveTo(g.from + 1000)}>
             <strong>
               ⚠ {formatClock(g.from)} to {formatClock(g.to)}:
             </strong>{" "}
@@ -568,10 +679,27 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
 
       <div className="vtp-moment">
         <span className="vtp-muted">Selected moment</span>
-        <div>
-          <strong>{formatClock(moment, true)}</strong>
-          <span className="vtp-muted">Click or drag on the timeline to change it.</span>
+        <div className="vtp-moment-row">
+          <input
+            className="vtp-moment-time"
+            type="time"
+            step={1}
+            aria-label="Selected moment"
+            value={toTimeInput(moment)}
+            onChange={(e) => {
+              const t = fromTimeInput(e.target.value, win);
+              if (t != null) moveTo(t);
+            }}
+          />
+          <div className="vtp-nudge" role="group" aria-label="Move the selected moment">
+            {([[-60, "−1 min"], [-10, "−10 s"], [-1, "−1 s"], [1, "+1 s"], [10, "+10 s"], [60, "+1 min"]] as Array<[number, string]>).map(([d, label]) => (
+              <button key={d} type="button" onClick={() => moveTo(moment + d * 1000)}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
+        <span className="vtp-small vtp-muted">Type the exact time, step it with the buttons, or click the timeline. Hour and 10 min zoom in.</span>
       </div>
       <div className="vtp-actions">
         <Button type="primary" disabled={!canPlay} onClick={() => void startPlayback(moment)}>▶ Play from here</Button>
@@ -583,10 +711,10 @@ export default function App({ service, elt, opts }: { service: IMapAddInService;
         <p className="vtp-small vtp-warn">There is no footage at this moment. Pick a green stretch of the timeline.</p>
       ) : (
         <p className="vtp-small vtp-muted">
-          <strong>Play</strong> sends {formatLength(day.playSeconds * 1000)} of footage from the camera over the machine's cellular plan, then stops by itself. <strong>Request clip</strong> has the camera upload a clip you can keep; it arrives in a few minutes.
+          <strong>Play</strong> sends {formatLength(day.playSeconds * 1000)} of footage{selected.length > 1 ? ` from each of the ${selected.length} selected cameras` : ""} over the machine's cellular plan, then stops by itself. <strong>Request clip</strong> has the camera upload a clip you can keep; it arrives in a few minutes.
         </p>
       )}
-      {clipOpen && <ClipCard api={api} day={day} win={win} initial={moment} channels={selected} />}
+      {clipOpen && <ClipCard api={api} day={day} camera={cam} win={win} initial={moment} channels={selected} />}
     </div>
   );
 }

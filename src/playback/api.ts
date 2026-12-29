@@ -36,7 +36,20 @@ export interface DayData {
   footageStatus: string;
   footageNote: string;
   playSeconds: number;
+  /** Longest clip that can be asked for (sent as several parts when long). */
   clipMaxSeconds: number;
+  /** A clip longer than this is split into parts of `clipPartSeconds`. */
+  singleClipMaxSeconds: number;
+  clipPartSeconds: number;
+  /** Cameras one playback may show at once. */
+  playMaxChannels: number;
+}
+
+export interface ClipResult {
+  /** How many requests the clip was sent as, and how many of them went out. */
+  partCount: number;
+  partsSent: number;
+  partError: string;
 }
 
 export interface PlaybackStart {
@@ -113,6 +126,9 @@ export class PlaybackApi {
       footageNote: typeof d?.footageNote === "string" ? d.footageNote : "",
       playSeconds: typeof d?.liveMaxSeconds === "number" && d.liveMaxSeconds > 0 ? d.liveMaxSeconds : 30,
       clipMaxSeconds: typeof d?.clipMaxSeconds === "number" && d.clipMaxSeconds > 0 ? d.clipMaxSeconds : 180,
+      singleClipMaxSeconds: typeof d?.singleClipMaxSeconds === "number" && d.singleClipMaxSeconds > 0 ? d.singleClipMaxSeconds : 180,
+      clipPartSeconds: typeof d?.clipPartSeconds === "number" && d.clipPartSeconds > 0 ? d.clipPartSeconds : 120,
+      playMaxChannels: typeof d?.playMaxChannels === "number" && d.playMaxChannels > 0 ? d.playMaxChannels : 2,
     };
   }
 
@@ -136,9 +152,15 @@ export class PlaybackApi {
     }
   }
 
-  /** Ask the camera to upload a clip to keep. It shows up under Requests in the VisionTrack Dashboard. */
-  async requestClip(camera: CameraFacts, start: number, seconds: number, channels: number[]): Promise<void> {
-    await this.post("/api/request-video", { hardwareId: camera.hardwareId, vehicleId: camera.vehicleId || undefined, startDateTime: new Date(start).toISOString(), duration: seconds, channels });
+  /**
+   * Ask the camera to upload a clip to keep. It shows up under Requests in the
+   * VisionTrack Dashboard. A long clip is sent by the proxy as several parts,
+   * which the Dashboard joins back into one video.
+   */
+  async requestClip(camera: CameraFacts, start: number, seconds: number, channels: number[]): Promise<ClipResult> {
+    const d = await this.post("/api/request-video", { hardwareId: camera.hardwareId, vehicleId: camera.vehicleId || undefined, startDateTime: new Date(start).toISOString(), duration: seconds, channels });
+    const partCount = typeof d?.partCount === "number" ? d.partCount : 1;
+    return { partCount, partsSent: typeof d?.partsSent === "number" ? d.partsSent : partCount, partError: typeof d?.partError === "string" ? d.partError : "" };
   }
 
   // ---- MyGeotab, as the signed-in user ----

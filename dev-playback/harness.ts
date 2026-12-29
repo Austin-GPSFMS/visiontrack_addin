@@ -57,7 +57,7 @@ const fakeProxy = async (url: string, init?: RequestInit): Promise<Response> => 
   const json = (status: number, data: unknown) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
   if (path === "/api/playback/day") {
     if (qs.get("unpaired")) return json(200, { paired: false, canLiveView: false, camera: null, channels: [], footage: [] });
-    const base = { paired: true, canLiveView: !qs.get("nolive"), liveMaxSeconds: secs, clipMaxSeconds: 180 };
+    const base = { paired: true, canLiveView: !qs.get("nolive"), liveMaxSeconds: secs, clipMaxSeconds: 600, singleClipMaxSeconds: 180, clipPartSeconds: 120, playMaxChannels: 4 };
     if (qs.get("nocam")) return json(200, { ...base, camera: null, channels: [], footage: [], footageStatus: "none" });
     const off = !!qs.get("offline");
     const camera = { hardwareId: "CAM-0001", vehicleId: "veh-b1", name: "Dozer 07", status: off ? 3 : 1, online: !off, powered: !off, lastReported: iso(Date.now() - (off ? 7_200_000 : 20_000)) };
@@ -81,7 +81,10 @@ const fakeProxy = async (url: string, init?: RequestInit): Promise<Response> => 
     streams.delete(body.hardwareId);
     return json(200, { ok: true });
   }
-  if (path === "/api/request-video") return json(200, { request: { id: "r1" } });
+  if (path === "/api/request-video") {
+    const parts = body.duration > 180 ? Math.ceil(body.duration / 120) : 1;
+    return json(200, { request: { id: "r1" }, partCount: parts, partsSent: parts, groupId: parts > 1 ? "g1" : undefined });
+  }
   return json(404, { error: "harness: not faked" });
 };
 
@@ -153,7 +156,8 @@ const service: IMapAddInService = {
   },
 };
 
-gpsfmsCameraPlaybackMount(document.getElementById("addin")!, service, { proxyBase: "https://camera-proxy.invalid", fetchImpl: fakeProxy });
+const mountOpts = { proxyBase: "https://camera-proxy.invalid", fetchImpl: fakeProxy };
+gpsfmsCameraPlaybackMount(document.getElementById("addin")!, service, mountOpts);
 
 (window as any).__harness = {
   calls,
@@ -161,6 +165,10 @@ gpsfmsCameraPlaybackMount(document.getElementById("addin")!, service, { proxyBas
   streams,
   markers,
   T,
+  /** MyGeotab calls the add-in's entry again for the same panel, with a new `service` object. */
+  remount() {
+    gpsfmsCameraPlaybackMount(document.getElementById("addin")!, { ...service }, mountOpts);
+  },
   /** Trips History shows another vehicle / day. */
   setPage(patch: Record<string, any>) {
     Object.assign(pageState, patch);

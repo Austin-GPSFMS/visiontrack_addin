@@ -7,14 +7,23 @@
  * in App.tsx), so opening Trips History costs nothing.
  */
 import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import App from "./App";
 import type { PlaybackOptions } from "./App";
 import type { IMapAddInService } from "./service";
 import "./styles.css";
 
+/** One React root per panel element: if MyGeotab calls the entry again for the same panel, it is re-rendered, not rebuilt. */
+const roots = new WeakMap<HTMLElement, Root>();
+
 export function gpsfmsCameraPlaybackMount(elt: HTMLElement, service: IMapAddInService, opts?: PlaybackOptions): void {
   elt.classList.add("vtp-root");
-  createRoot(elt).render(<App service={service} elt={elt} opts={opts} />);
+  let root = roots.get(elt);
+  if (!root) {
+    root = createRoot(elt);
+    roots.set(elt, root);
+  }
+  root.render(<App service={service} elt={elt} opts={opts} />);
 }
 
 /**

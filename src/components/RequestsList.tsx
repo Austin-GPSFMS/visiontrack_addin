@@ -21,13 +21,20 @@ import {
   fetchVideoRequests,
   startRequestComposite,
 } from "../api/proxy";
-import type { CompositeStatus } from "../api/proxy";
+import type { DownloadTarget, CompositeStatus } from "../api/proxy";
 import { friendlyError } from "../api/geotab";
 import { VehicleSelect } from "./VehicleSelect";
 import type { DeviceChannel } from "../types";
 
 // Leaflet ships as its own chunk; only fetched when a clip modal opens.
 const TripMap = lazy(() => import("./TripMap"));
+
+/**
+ * A long clip is sent to the camera as several parts that share a group id
+ * (the proxy adds these fields); the parts download as one joined video.
+ */
+type PartOf = { groupId?: string; partIndex?: number; partCount?: number };
+const partOf = (r: VideoRequest): PartOf => r as VideoRequest & PartOf;
 
 const MEDIA_VIDEO = 3;
 /** Seconds of GPS lead-in shown before the clip's first frame, for context. */
@@ -168,6 +175,11 @@ function RequestCard({ r, onOpen }: { r: VideoRequest; onOpen: (r: VideoRequest)
           {title}
         </div>
         <div className="vt-card-meta">{fmtClock(r.startIso)}</div>
+        {partOf(r).groupId && (
+          <div className="vt-card-meta vt-card-meta--dim">
+            Part {(partOf(r).partIndex ?? 0) + 1} of {partOf(r).partCount ?? "?"} of a longer clip
+          </div>
+        )}
         <div className="vt-card-meta vt-card-meta--dim vt-card-meta--row">
           <span title={r.requestedBy ? `Requested by ${r.requestedBy}` : undefined}>
             requested {fmt(r.createdAt)}
@@ -216,6 +228,9 @@ function RequestClipModal({
   const [dlBusy, setDlBusy] = useState(false);
   const [dlErr, setDlErr] = useState<string | null>(null);
   const [dlStatus, setDlStatus] = useState<CompositeStatus | null>(null);
+  /** true while the running download is the whole long clip (all parts joined), not this one request. */
+  const [dlFull, setDlFull] = useState(false);
+  const part = partOf(r);
   const cancelled = useRef(false);
 
   // Channels that were requested but returned nothing; look up their labels
@@ -249,32 +264,35 @@ function RequestClipModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r.id]);
 
-  const saveBlob = (blob: Blob) => {
+  const saveBlob = (blob: Blob, suffix = "") => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     const stamp = r.startIso.slice(0, 19).replace(/[:T]/g, "-");
     a.href = url;
-    a.download = `${(r.vehicleLabel || r.hardwareId).replace(/[^\w.-]+/g, "_")}_${stamp}_multiview.mp4`;
+    a.download = `${(r.vehicleLabel || r.hardwareId).replace(/[^\w.-]+/g, "_")}_${stamp}${suffix}_multiview.mp4`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
   };
 
-  const downloadAll = async () => {
+  /** `full` = every part of a long clip joined end to end; otherwise this one request. */
+  const downloadAll = async (full = false) => {
+    const target: DownloadTarget = full && part.groupId ? { groupId: part.groupId } : { requestId: r.id };
+    setDlFull(full);
     setDlBusy(true);
     setDlErr(null);
     try {
-      let st = await startRequestComposite({ session, requestId: r.id });
+      let st = await startRequestComposite({ session, ...target });
       setDlStatus(st);
       while (st.state !== "ready" && st.state !== "failed") {
         await new Promise((res) => setTimeout(res, 2000));
         if (cancelled.current) return;
-        st = await fetchRequestCompositeStatus({ session, requestId: r.id });
+        st = await fetchRequestCompositeStatus({ session, ...target });
         setDlStatus(st);
       }
       if (st.state === "failed") throw new Error(st.error ?? "Build failed.");
-      saveBlob(await downloadRequestComposite({ session, requestId: r.id }));
+      saveBlob(await downloadRequestComposite({ session, ...target }), full ? `_full_${part.partCount ?? ""}parts` : "");
     } catch (e) {
       setDlErr(String((e as Error)?.message ?? e));
     } finally {
@@ -282,8 +300,7 @@ function RequestClipModal({
     }
   };
 
-  const dlLabel = (() => {
-    if (!dlBusy) return dlStatus?.state === "ready" ? "Download all views ✓" : "Download all views";
+  const progressLabel = () => {
     switch (dlStatus?.state) {
       case "queued":
         return dlStatus.position > 0 ? `Queued (${dlStatus.position} ahead)…` : "Queued…";
@@ -296,7 +313,9 @@ function RequestClipModal({
       default:
         return "Starting…";
     }
-  })();
+  };
+  const dlLabel = dlBusy && !dlFull ? progressLabel() : !dlBusy && dlStatus?.state === "ready" ? "Download all views ✓" : "Download all views";
+  const fullLabel = dlBusy && dlFull ? progressLabel() : `Download full clip (${part.partCount ?? "all"} parts)`;
 
   // GPS breadcrumbs for the requested window (+ lead-in).
   useEffect(() => {
@@ -370,11 +389,21 @@ function RequestClipModal({
             {videos.length > 0 && (
               <button
                 className="vt-btn vt-btn--primary"
-                onClick={downloadAll}
+                onClick={() => void downloadAll(false)}
                 disabled={dlBusy}
                 title="Stitch every camera into one synced multi-view MP4"
               >
                 {dlLabel}
+              </button>
+            )}
+            {part.groupId && (
+              <button
+                className="vt-btn"
+                onClick={() => void downloadAll(true)}
+                disabled={dlBusy}
+                title="Every part of this long clip, joined end to end into one multi-view MP4. Available once the camera has sent all the parts."
+              >
+                {fullLabel}
               </button>
             )}
             <button className="vt-modal-close" onClick={onClose} aria-label="Close">
@@ -384,9 +413,10 @@ function RequestClipModal({
         </div>
         {dlBusy && dlStatus?.state !== "ready" && (
           <div className="vt-hint" style={{ marginBottom: 8 }}>
-            Combining {videos.length} camera{videos.length === 1 ? "" : "s"} into one synced video
-            on the server. You can keep watching here; the download starts automatically when it's
-            done.
+            {dlFull
+              ? `Joining the ${part.partCount ?? ""} parts of this clip into one video on the server.`
+              : `Combining ${videos.length} camera${videos.length === 1 ? "" : "s"} into one synced video on the server.`}{" "}
+            You can keep watching here; the download starts automatically when it's done.
             {dlStatus?.state === "encoding" && (
               <span className="vt-progress" aria-hidden>
                 <span className="vt-progress-bar" style={{ width: `${dlStatus.pct}%` }} />

@@ -322,18 +322,22 @@ export interface CompositeStatus {
   error?: string;
 }
 
+/**
+ * Which download: one request's multi-view video (`requestId`), or a long
+ * clip's parts joined end to end into one video (`groupId`).
+ */
+export type DownloadTarget = { requestId: string; groupId?: undefined } | { groupId: string; requestId?: undefined };
+
 export function fetchRequestCompositeStatus(params: {
   session: GeotabSession;
-  requestId: string;
-}): Promise<CompositeStatus> {
+} & DownloadTarget): Promise<CompositeStatus> {
   return postJson<CompositeStatus>("/api/request-download/status", params);
 }
 
 /** Queue (or reuse) the composite build; returns the current status. */
 export function startRequestComposite(params: {
   session: GeotabSession;
-  requestId: string;
-}): Promise<CompositeStatus> {
+} & DownloadTarget): Promise<CompositeStatus> {
   return postJson<CompositeStatus>("/api/request-download/start", params);
 }
 
@@ -342,8 +346,7 @@ export function startRequestComposite(params: {
  *  ffmpeg on first request and caches it, so this can take a minute or two. */
 export async function downloadRequestComposite(params: {
   session: GeotabSession;
-  requestId: string;
-}): Promise<Blob> {
+} & DownloadTarget): Promise<Blob> {
   const resp = await fetch(`${PROXY_BASE_URL}/api/request-download`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -323,14 +323,68 @@
   flex-direction: column;
   gap: 2px;
 }
-.vtp-moment div {
+.vtp-moment-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 6px 10px;
 }
-.vtp-moment strong {
-  font-size: 22px;
+.vtp-moment-time {
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--vtp-dark);
+}
+.vtp-nudge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.vtp-nudge button,
+.vtp-pan button {
+  all: unset;
+  cursor: pointer;
+  padding: 5px 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.vtp-nudge button + button {
+  border-left: 1px solid #c4cad2;
+}
+.vtp-nudge button:hover,
+.vtp-pan button:hover:not(:disabled) {
+  background: var(--vtp-blue-soft);
+}
+.vtp-nudge button:focus-visible,
+.vtp-pan button:focus-visible,
+.vtp-moment-time:focus-visible {
+  outline: 2px solid #0078d3;
+  outline-offset: -2px;
+}
+.vtp-pan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.vtp-pan button {
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  color: var(--vtp-navy);
+  font-weight: 700;
+}
+.vtp-pan button:disabled {
+  cursor: default;
+  color: #b3bac4;
 }
 .vtp-actions {
   display: flex;
@@ -346,6 +400,44 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.vtp-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* Three or four cameras: a 2 x 2 grid instead of a tall stack. */
+.vtp-tiles--grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.vtp-tiles--grid .vtp-tile {
+  aspect-ratio: 4 / 3;
+}
+.vtp-tiles--grid .vtp-tile-note {
+  font-size: 11px;
+  padding: 5px 7px;
+}
+.vtp-stage:fullscreen {
+  box-sizing: border-box;
+  padding: 12px;
+  background: #0b1220;
+}
+.vtp-stage:fullscreen .vtp-tiles {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(40%, 1fr));
+}
+.vtp-stage:fullscreen .vtp-tile {
+  aspect-ratio: auto;
+  height: 100%;
+}
+.vtp-stage:fullscreen .vtp-transport {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff;
 }
 .vtp-tile {
   position: relative;
@@ -424,6 +516,7 @@
 .vtp-transport {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 .vtp-clock {
