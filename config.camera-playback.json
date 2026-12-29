@@ -1,0 +1,18 @@
+{
+  "name": "VisionTrack Camera Playback",
+  "supportEmail": "support@gpsfms.com",
+  "version": "1.0.0",
+  "items": [
+    {
+      "page": "tripsHistory",
+      "title": "Camera Playback",
+      "noView": false,
+      "mapScript": {
+        "src": "https://austin-gpsfms.github.io/visiontrack_addin/dist/camera-playback.js",
+        "style": "https://austin-gpsfms.github.io/visiontrack_addin/dist/camera-playback.css"
+      }
+    }
+  ],
+  "isSigned": false,
+  "securityIds": []
+}

@@ -1,0 +1,473 @@
+/**
+ * Camera Playback panel styles. Zenith supplies tokens and component styles;
+ * everything here is prefixed `vtp-` because Map Add-Ins share one iframe.
+ */
+@import "@geotab/zenith/dist/index.css";
+
+.vtp-root {
+  --vtp-dark: #1c2b39;
+  --vtp-navy: #25477b;
+  --vtp-blue-soft: #e5f1f8;
+  --vtp-border: #e3e7ec;
+  --vtp-muted: #6b7280;
+  --vtp-green: #2e8b57;
+  --vtp-green-dark: #1b7f4b;
+  --vtp-amber: #8a5a00;
+  --vtp-video: #0e1a2b;
+  font-family: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--vtp-dark);
+  box-sizing: border-box;
+}
+.vtp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 20px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+.vtp-panel p {
+  margin: 0;
+}
+.vtp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.vtp-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.vtp-header p {
+  margin: 2px 0 0;
+  color: var(--vtp-muted);
+  font-size: 12px;
+}
+.vtp-muted {
+  color: var(--vtp-muted);
+}
+.vtp-small {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.vtp-warn {
+  color: var(--vtp-amber);
+}
+.vtp-ok {
+  color: var(--vtp-green-dark);
+}
+.vtp-grow {
+  flex: 1;
+}
+.vtp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vtp-pill--on {
+  color: var(--vtp-green-dark);
+}
+.vtp-pill--delay,
+.vtp-pill--off {
+  color: var(--vtp-amber);
+}
+.vtp-daynav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.vtp-daynav span {
+  font-weight: 700;
+  margin: 0 2px;
+}
+.vtp-daynav > :last-child {
+  margin-left: auto;
+}
+.vtp-cams {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vtp-toggle {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 6px 12px;
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  font-weight: 700;
+  color: var(--vtp-dark);
+}
+.vtp-toggle--on {
+  border-color: #0078d3;
+  background: var(--vtp-blue-soft);
+  color: #005aa3;
+}
+.vtp-toggle:focus-visible,
+.vtp-zoom button:focus-visible,
+.vtp-gapnote:focus-visible,
+.vtp-tl-tracks:focus-visible {
+  outline: 2px solid #0078d3;
+  outline-offset: 2px;
+}
+.vtp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--vtp-border);
+  border-radius: 6px;
+}
+.vtp-card h4 {
+  margin: 0;
+  font-size: 14px;
+}
+.vtp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vtp-zoom {
+  display: inline-flex;
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.vtp-zoom button {
+  all: unset;
+  cursor: pointer;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-left: 1px solid #c4cad2;
+}
+.vtp-zoom button:first-child {
+  border-left: 0;
+}
+.vtp-zoom .vtp-zoom--on {
+  background: var(--vtp-navy);
+  color: #fff;
+  font-weight: 700;
+}
+
+/* ---- timeline ---- */
+.vtp-tl {
+  display: flex;
+  gap: 8px;
+  padding-top: 20px;
+}
+.vtp-tl--compact {
+  padding-top: 0;
+}
+.vtp-tl-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 96px;
+}
+.vtp-tl--compact .vtp-tl-labels {
+  display: none;
+}
+.vtp-tl-label {
+  height: 14px;
+  line-height: 14px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vtp-axis .vtp-axis--first {
+  transform: none;
+}
+.vtp-axis .vtp-axis--last {
+  transform: translateX(-100%);
+}
+.vtp-tl-main {
+  flex: 1;
+  min-width: 0;
+}
+.vtp-tl-tracks {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  touch-action: none;
+}
+.vtp-tl-tracks--pick {
+  cursor: pointer;
+}
+.vtp-track {
+  position: relative;
+  height: 14px;
+  border-radius: 2px;
+  background: #eef1f5;
+  overflow: hidden;
+}
+.vtp-track--ignition {
+  height: 8px;
+  margin: 3px 0;
+}
+.vtp-track--unknown {
+  background: repeating-linear-gradient(135deg, #eef1f5 0 6px, #e1e5eb 6px 12px);
+}
+.vtp-tl--compact .vtp-track {
+  height: 10px;
+}
+.vtp-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+}
+.vtp-bar--footage {
+  background: var(--vtp-green);
+}
+.vtp-bar--ignition {
+  background: var(--vtp-navy);
+}
+.vtp-gap {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  border: 1px dashed #b06c00;
+  border-radius: 2px;
+  background: rgba(255, 196, 87, 0.28);
+  pointer-events: none;
+}
+.vtp-head {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--vtp-dark);
+  pointer-events: none;
+}
+.vtp-head-time {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--vtp-dark);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vtp-axis {
+  position: relative;
+  height: 16px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--vtp-muted);
+}
+.vtp-axis span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.vtp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--vtp-muted);
+}
+.vtp-key {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: -2px;
+}
+.vtp-key--footage {
+  background: var(--vtp-green);
+}
+.vtp-key--none {
+  background: #eef1f5;
+  border: 1px solid #d5dae1;
+  box-sizing: border-box;
+}
+.vtp-key--ignition {
+  height: 6px;
+  vertical-align: 1px;
+  background: var(--vtp-navy);
+}
+.vtp-gapnote {
+  all: unset;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--vtp-amber);
+}
+.vtp-gapnote:hover {
+  text-decoration: underline;
+}
+
+/* ---- selected moment + actions ---- */
+.vtp-moment {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.vtp-moment div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.vtp-moment strong {
+  font-size: 22px;
+}
+.vtp-actions {
+  display: flex;
+  gap: 8px;
+}
+.vtp-root .vtp-actions > * {
+  flex: 1;
+  justify-content: center;
+}
+
+/* ---- playing ---- */
+.vtp-tiles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vtp-tile {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--vtp-video);
+}
+.vtp-tile--wait {
+  aspect-ratio: 5 / 2;
+}
+.vtp-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--vtp-video);
+}
+.vtp-tile-badge,
+.vtp-tile-label,
+.vtp-tile-clock {
+  position: absolute;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.vtp-tile-badge {
+  top: 8px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #f2b100;
+  color: #1c2b39;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-shadow: none;
+}
+.vtp-tile-label {
+  top: 8px;
+  right: 10px;
+}
+.vtp-tile-clock {
+  left: 10px;
+  bottom: 8px;
+  font-weight: 500;
+}
+.vtp-tile-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #dbe7f5;
+  background: rgba(8, 15, 26, 0.72);
+}
+.vtp-tile--wait .vtp-tile-note {
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  background: transparent;
+  font-size: 13px;
+}
+.vtp-tile-note--warn {
+  color: #ffd27a;
+}
+.vtp-tile-note--bad {
+  color: #ffb3b3;
+}
+.vtp-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vtp-clock {
+  flex: 1;
+  text-align: center;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.vtp-clip-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.vtp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--vtp-muted);
+}
+.vtp-field--len {
+  flex: 0 0 116px;
+}
+.vtp-field input,
+.vtp-field select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid #c4cad2;
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  color: var(--vtp-dark);
+}
+.vtp-code {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #f4f6f8;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

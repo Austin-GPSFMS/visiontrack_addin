@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "dev-playback", "vite.config.ts", "vite.map.config.ts", "vite.playback-harness.config.ts"]
 }

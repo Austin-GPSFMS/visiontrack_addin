@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Camera Playback — Trips History harness</title>
+    <style>
+      html, body { margin: 0; height: 100%; font-family: Roboto, "Segoe UI", sans-serif; }
+      #harness { display: grid; grid-template-columns: 1fr 450px; height: 100%; }
+      #map { position: relative; height: 100%; background: #cfe8d4; overflow: hidden; }
+      #map .zone { position: absolute; left: 12%; top: 16%; width: 70%; height: 60%; background: #d8ab8d; border: 1px solid #c0563b; }
+      #map .dot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+      #addin { height: 100%; overflow: auto; border-left: 1px solid #ddd; background: #fff; }
+      #bar { position: absolute; top: 10px; left: 10px; z-index: 5; background: #fff; padding: 6px 10px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <div id="harness">
+      <div id="map"><div class="zone"></div><div id="bar"><strong>Harness · made-up vehicle, yesterday</strong></div></div>
+      <div id="addin"></div>
+    </div>
+    <script type="module" src="./harness.ts"></script>
+  </body>
+</html>
