@@ -201,6 +201,10 @@ export function LiveViewModal({
   const [error, setError] = useState<string | null>(null);
   const [streams, setStreams] = useState<LiveStartResponse["channels"]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
+  /** Seconds the proxy lets one viewing run (30 unless changed on the server). */
+  const [maxSeconds, setMaxSeconds] = useState(30);
+  const [pingSeconds, setPingSeconds] = useState(10);
+  const [timedOut, setTimedOut] = useState(false);
   const liveHardwareId = useRef<string | null>(null);
 
   // Channels for the picked vehicle (verified ones pre-selected, like Request Video).
@@ -246,6 +250,7 @@ export function LiveViewModal({
     if (!hardwareId) return setError("Pick a vehicle.");
     if (selected.length === 0) return setError("Select at least one camera.");
     setPhase("starting");
+    setTimedOut(false);
     try {
       const r = await startLive({
         session,
@@ -257,6 +262,8 @@ export function LiveViewModal({
       liveHardwareId.current = hardwareId;
       setStreams(r.channels);
       setRemaining(r.maxSeconds);
+      setMaxSeconds(r.maxSeconds);
+      setPingSeconds(Math.max(5, r.pingSeconds || 10));
       setPhase("live");
     } catch (e) {
       setPhase("error");
@@ -272,12 +279,13 @@ export function LiveViewModal({
       pingLive({ session, hardwareId: hw })
         .then((r) => setRemaining(r.remainingSeconds))
         .catch(() => {
-          // 404 = proxy already ended it (idle / max duration).
+          // 404 = proxy already ended it (idle / time limit).
           liveHardwareId.current = null;
           setStreams([]);
+          setTimedOut(true);
           setPhase("ended");
         });
-    }, 30000);
+    }, pingSeconds * 1000);
     const tick = window.setInterval(
       () => setRemaining((s) => (s == null ? s : Math.max(0, s - 1))),
       1000
@@ -286,7 +294,15 @@ export function LiveViewModal({
       window.clearInterval(ping);
       window.clearInterval(tick);
     };
-  }, [phase, session]);
+  }, [phase, session, pingSeconds]);
+
+  // Time limit reached: stop here too, without waiting for the next ping.
+  useEffect(() => {
+    if (phase === "live" && remaining === 0) {
+      setTimedOut(true);
+      void stop();
+    }
+  }, [phase, remaining, stop]);
 
   // Stop on close/unmount and when the page unloads (keepalive fetch survives
   // the unload). A backgrounded tab keeps pinging, so alt-tabbing is fine.
@@ -422,8 +438,10 @@ export function LiveViewModal({
             </div>
             <small className="vt-hint">
               {phase === "ended"
-                ? "The live stream has stopped."
-                : "Each camera streams over the vehicle's cellular plan while this window is open. Streams stop automatically when you close this window or after 15 minutes."}
+                ? timedOut
+                  ? `Stopped after ${maxSeconds} seconds to save cellular data. Press Start again to keep watching.`
+                  : "The live stream has stopped."
+                : `Each camera streams over the vehicle's cellular plan. A viewing stops by itself after ${maxSeconds} seconds, or sooner when you press Stop or close this window.`}
             </small>
           </div>
         )}
